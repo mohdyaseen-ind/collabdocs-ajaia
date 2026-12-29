@@ -1,0 +1,58 @@
+# AI-Native Workflow Note — CollabDocs
+
+## Tools Used
+- **Antigravity** (agentic IDE assistant) for spec drafting, scaffolding, UI/library implementation, test authoring, and running Supabase MCP tools (`create_project`, `apply_migration`, `execute_sql`, `get_advisors`).
+- **Two parallel read-only `research` subagents** for independent pre-deploy audits of the Postgres schema (one focused on Security/RLS, one focused on Requirements/Queries/Indexes).
+- **Skill / guidance lookups** during planning and build: **Modern Web Guidance** (`dialog`, `toolbar`, `ime-safe-enter-submit`, `sanitize-untrusted-html`), **Supabase & Postgres Best Practices** skills, and targeted web verification for 2026 Supabase and Tiptap v3 changes.
+
+---
+
+## Where AI Materially Sped Up Work
+1. **Platform-current scaffolding:** Quickly stood up Vite + React 19 + TypeScript + Tailwind v4 + Tiptap v3 + Supabase client, with exact pinned versions.
+2. **Security-hardened schema design:** Drafted `0001_initial_schema.sql` with least-privilege column grants, non-exposed `private` schema helpers, triggers, and RLS policies in one cohesive pass, then verified live against Supabase Advisors (`0` security lints).
+3. **Parallel schema review:** Running two independent subagents caught subtle security and product edge cases *before* the migration ever touched the database—faster and more thorough than manual skimming.
+4. **Pure-module test coverage:** Generated focused unit tests for `SaveCoordinator` (fake timers, concurrent in-flight coalescing, conflict recovery) and `importFile` (XSS sanitization, Mammoth `u => u` style map, validation errors).
+
+---
+
+## What AI-Generated Output I Changed or Rejected
+
+These are real catches from this build—not generic examples:
+
+1. **Rejected a separate custom Express backend:** Early brainstorming proposed Next.js/API routes or a thin Express backend. Because we chose Supabase, adding Express introduced duplicate hosting, CORS, and cold starts with zero security gain over Postgres RLS + column grants + triggers. Dropped it.
+2. **Replaced deprecated Supabase key naming:** Switched legacy `anon`/`service_role` terminology to Supabase's current `sb_publishable_...` / `sb_secret_...` key model and added a runtime client check refusing to boot if an `sb_secret_...` key ever ends up in `VITE_SUPABASE_PUBLISHABLE_KEY`.
+3. **Fixed invalid Postgres `DEFAULT` expression:** Initial `AGENTS.md` draft wrote `default (select auth.uid())` on `documents.owner_id`. PostgreSQL rejects subqueries inside column `DEFAULT` expressions; changed to `default auth.uid()` while keeping `(select auth.uid())` initPlan wrapping inside RLS policies.
+4. **Replaced `@tiptap/html` with direct ProseMirror schema parsing:** Installing `@tiptap/html` compiled in Vite, but Vitest's Node/jsdom resolution hit `@tiptap/html`'s `./dist/server/index.js` export requiring `happy-dom`. Removed `@tiptap/html` and parsed sanitized HTML directly using `@tiptap/core`'s `getSchema()` + `@tiptap/pm/model`'s `DOMParser`.
+5. **Fixed `@supabase/supabase-js` v2.121 typing & removed stub dep:** Changed `Database` row types from `interface` to `type` aliases (required for `GenericTable` index signatures), removed the deprecated `@types/dompurify` stub package, and code-split `mammoth` via dynamic `import()` so initial JS isn't bloated.
+6. **Applied pre-deploy fixes from the two audit subagents:**
+   - Added `octet_length(content::text) <= 5242880` and JSONB `content` array validation (the client 2 MB cap did not protect direct API writes or zip-expanded `.docx` payloads).
+   - Tightened untrimmed length and `[[:cntrl:]]` checks + added `documents_before_insert` title trim trigger.
+   - Changed `trg_shares_prevent_owner_share` from `BEFORE` to `AFTER INSERT OR UPDATE OF document_id, user_id` so unauthorized strangers get `42501` from RLS instead of an owner-existence oracle (`22023`).
+   - Fixed `abs(hashtext(v_email))` `INT_MIN` overflow risk by casting to `bigint`.
+   - Dropped `owner_id` from `authenticated` `INSERT` column grants and removed two redundant indexes (`document_shares_doc_idx`, `profiles_email_lower_idx`).
+   - Aligned `document_shares` `SELECT` policy with the collaborator-list UI, dropped unused `content` from the Dashboard query, fixed `DocumentPage` so downgrading an Editor → Viewer reports access change instead of a false version conflict, tightened `documents.Insert` TS type, and fixed `seed.mjs` duplicate-title `.limit(1)`.
+7. **Post-implementation 3-subagent audit (Product, Engineering Quality, Deliverables/Docs) — major real bugs caught and fixed:**
+   - **Critical sharing bug:** Reverted `ShareDialog.tsx` from `.upsert()` back to explicit `INSERT` / `UPDATE (role)` (with `23505` race fallback), because PostgREST `.upsert()` triggers `42501` against column-level `UPDATE (role)` grants.
+   - **Keepalive 401 bug:** Removed `Authorization: Bearer $SUPABASE_SECRET_KEY` from `.github/workflows/keepalive.yml` because opaque `sb_secret_...` keys are not JWTs (`apikey` header only).
+   - **Editor session bugs:** Changed `DocumentPage` & `DashboardPage` dependencies from `[user]` to `[user?.id]` so silent `TOKEN_REFRESHED` never wipes unsaved edits; added cancellation guards & state resets for rapid `/doc/:a` → `/doc/:b` switches; checked `shareRow`/`ownerProfile`/`shareRows` query errors so transient errors never falsely downgrade editors; verified `flush()` outcome before announcing `"Saved"`; added dismissible delete-error banner; fixed IME `Enter` `preventDefault()`; preserved `readonly` in `SaveCoordinator` if downgraded mid-flight.
+   - **Toolbar keyboard fallback:** Fixed `EditorToolbar.tsx` roving-tabindex `useEffect` deps from `[]` to `[editor, readonly]` so arrow-key fallback actually attaches after editor mount.
+   - **File import fidelity:** Preserved readable link & table text (with non-fatal notes) instead of deleting inner text, moved `h4`–`h6` → `h3` clamping *before* ProseMirror parses, stripped `\u0000` null bytes in `.txt`, replaced the mocked `mammoth` spy test with a real in-memory OOXML `.docx` ZIP archive test (which caught `mammoth`'s Node `{ buffer }` vs. browser `{ arrayBuffer }` entrypoint difference—handled cleanly with a runtime guard).
+   - **Account switching & polish:** Made `AppHeader` demo switching call `signInWithEmail` directly (no premature `signOut()` flash), added arrow-key navigation in `AppHeader` menu and `LoginPage` tabs, aligned Dashboard rename `maxLength` to `200`, hardened `.gitignore` to `.env*` + `!.env.example`, and reconciled all doc drift.
+8. **Stretch collaboration features, Supabase Auth resilience & performance optimization:**
+   - Added **Live Presence indicators** (Supabase Realtime Presence), **Version History & Restore** (`0002_versions_and_comments.sql` + `create_document_snapshot` `SECURITY INVOKER` RPC + automatic `"Before restoring v<N>"` backup), and **Document Comments** (`document_comments` with server-stamped `resolved_by`/`resolved_at`).
+   - Diagnosed `429: email rate limit exceeded` (`over_email_send_rate_limit`) directly from live Supabase `auth_logs`; added comprehensive friendly Auth error mapping, `emailRedirectTo`, and deduplicated `GET /rest/v1/profiles` calls in `AuthContext.tsx`.
+   - Fixed live Chrome QA findings: `Paragraph` active-state inside lists, `ShareDialog` `<select>` `id`/`name` attributes + padding (0 DevTools form-field issues), `aria-readonly="true"` on read-only editors, client-side `isUuid()` guard (eliminating `400`/`22P02`), post-delete confirmation banner on `/`, and checking `flush()` + backup RPC errors inside `handleRestoreVersion`.
+   - Implemented **user-scoped client caching** (`src/lib/cache.ts`: 30s single-flight profiles cache + 20s SWR dashboard cache, cleared on sign-out/switch, never caching doc body `content`/`version`), **route/drawer code-splitting** (`1.15 MB` entry chunk → **`14.3 kB` / `5.9 kB` gzip**, 0 chunk warnings), immutable Vercel `/assets/*` headers, `1200 ms` autosave debounce, and `.limit(100)` query bounds — intentionally **deferring Redis** (see `ARCHITECTURE.md` §7).
+9. **Adjusted seeding strategy after hitting live GoTrue validation:** Public `auth.signUp()` rejected `.demo` TLDs and hit email rate limits on Supabase Cloud. Seeded demo accounts directly via idempotent SQL (and `npm run seed` uses the Admin API with `email_confirm: true`), then verified real `signInWithPassword` succeeds for all three accounts.
+
+---
+
+## How I Verified Correctness, UX Quality, and Reliability
+
+- **Static & build checks:** `tsc --noEmit` (0 errors) and `vite build` (`0` warnings; entry chunk `12.8 kB`, CSS `4.1 kB`, `LoginPage` `8.4 kB`, `DashboardPage` `20.7 kB`, `DocumentPage` `41.5 kB`, `ShareDialog` `10.1 kB`, `VersionHistoryDrawer` `9.8 kB`, `CommentsDrawer` `10.9 kB`, `mammoth` `312 kB`, `vendor-mui` `351 kB`, `vendor-tiptap` `417 kB`, `vendor-react` `262 kB`, `vendor-supabase` `229 kB`, `vendor-sanitize` `108 kB`). Migrated cleanly from Tailwind CSS v4 to **Material UI v9** under `DESIGN_RULES.md` (zero AI/sparkle icons, unified `Outlined` icon family, fixed `borderRadius` theme scaling and circular `vendor-mui`/`vendor-react` chunking).
+- **Automated unit tests:** `npm test` (`vitest run`) — **23/23 offline unit tests passing** across `saveCoordinator.test.ts` (5), `importFile.test.ts` (6, including a real in-memory `.docx` ZIP archive test), `exportMarkdown.test.ts` (2), `features.test.ts` (7), and `cache.test.ts` (3). Note: `tests/rls.integration.test.ts` (`8` tests, running under Node env) is skipped cleanly unless `SUPABASE_SECRET_KEY` is set in `.env.local` or shell.
+- **Supabase Security & Health Advisors (`get_issues`):** **0 DB/RLS security issues** (only the Pro-plan `auth_leaked_password_protection` warning and 3 `INFO` `unused_index` notices on the new `document_versions` / `document_comments` tables).
+- **Live RLS, concurrency & isolation verification against the real Supabase project:** Verified 12+ assertions end-to-end using real authenticated sessions for Alice, Bob, Charlie, and `anon` across `documents`, `document_shares`, `profiles`, `document_versions`, `document_comments`, and `create_document_snapshot` (including HTTP `404` on `private` RPC, `42501` oracle prevention, `40001` version lock, `.upsert()` blocked vs explicit `INSERT`/`UPDATE (role)`, downgrade/revoke, and server-stamped `resolved_by`).
+- **Live 3-user Chrome QA (Alice on `5173`, Bob on `5174`, Charlie on `5175`):** Verified real login, dashboard tabs/search, rich-text editing & reload persistence, `.md` export, Share dialog (`Editor`/`Viewer` change & revoke), Viewer read-only + `aria-readonly="true"`, invalid UUID zero-`400` handling, stranger isolation, **Live Presence** (`2 viewing`), **Comments** (post & resolve with `Resolved by Bob Patel`), **Version History** (`Save snapshot` + `Restore` with `"Before restoring v18"` safety backup), **real stale-`v18` vs `v19` optimistic-locking Conflict banner** (`Reload latest`), and **Delete** with post-delete green confirmation banner leaving the DB spotless.
+- **Accessibility & UX standards:** Applied **Modern Web Guidance** patterns for native `<dialog>` modals (scroll containment, safe-action autofocus, `<h1>` modal heading, Safari light-dismiss fallback), accessible `role="toolbar"` (`focusgroup` + fixed roving-tabindex fallback, `aria-pressed` toggles only, live status region), and IME-safe `Enter` handling.
+- **Pending pre-submit manual check:** Incognito browser walkthrough on the deployed Vercel URL covering formatting persistence, `.txt`/`.md`/`.docx` import, invalid file rejection, role-based sharing, and two-tab conflict handling (see `WALKTHROUGH_SCRIPT.md`).

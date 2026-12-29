@@ -1,0 +1,20 @@
+# Dependencies & build output
+node_modules
+dist
+dist-ssr
+coverage
+
+# Environment variables (never commit real secrets)
+.env*
+!.env.example
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE & temp
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.tsbuildinfo
