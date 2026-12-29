@@ -10,11 +10,11 @@ Focused on a rock-solid core loop rather than Google Docs bloat: **create, forma
 
 - **Authentication & zero-friction review:** Real Supabase Auth (email/password Sign In & Sign Up) plus one-click demo buttons on `/login` for three pre-seeded workspace users.
 - **Document workspace (`/`):** **Recent** cards strip (top 3 docs), **All / Owned by me / Shared with me** filter tabs, **Sort** (`Last updated` / `Title A–Z`), live title search, role & source chips (`Owned`, `Shared · Editor`, `Shared · Viewer`, `TXT`, `MD`, `DOCX`), inline IME-safe rename, and owner-only share & delete confirmation.
-- **Rich-text editor (`/doc/:id`):** Built with **Material UI v9** (`DESIGN_RULES.md`) + **Tiptap v3** (ProseMirror JSON stored in `jsonb`, never raw HTML):
+- **Rich-text editor (`/doc/:id`):** Built with **Material UI v9** (`DESIGN_RULES.md`; MUI `<Dialog>` modals, unified `*Outlined` icons including `SendOutlined`) + **Tiptap v3** (ProseMirror JSON stored in `jsonb`, never raw HTML):
   - Normal text, **H1 / H2 / H3**
   - **Bold**, *Italic*, <u>Underline</u>
   - Bulleted & ordered lists, Blockquote, Code block, Horizontal divider
-  - Undo / Redo & keyboard shortcuts (`Ctrl/⌘+B`, `I`, `U`, `Z`, `S`)
+  - Undo / Redo & keyboard shortcuts (`Ctrl/⌘+B`, `I`, `U`, `Z` Undo, `Ctrl/⌘+Shift+Z` Redo, `S` Save)
   - Accessible `role="toolbar"` with `focusgroup` + roving-tabindex fallback and screen-reader status announcements
 - **Single-flight autosave & optimistic locking:** Debounced autosave (`1200 ms`) + manual Save (`Ctrl/⌘+S`). At most one save request is in flight at a time, edits during a save coalesce into one follow-up write using the returned `version`, and stale writes (`WHERE version = expectedVersion`) pause autosave with **Copy draft / Download .md / Reload latest** actions instead of silently overwriting.
 - **Collaboration & polish (stretch):**
@@ -22,7 +22,7 @@ Focused on a rock-solid core loop rather than Google Docs bloat: **create, forma
   - **Document Comments drawer** (`Open` / `Resolved` / `All` tabs; all collaborators can comment; author/editor/owner can resolve/reopen; author/owner can delete)
   - **Version History & Restore drawer** (immutable snapshots created via `create_document_snapshot` RPC, safe plain-text preview, automatic `"Before restoring v<N>"` safety backup)
   - **Markdown (`.md`) & Print / Save as PDF** export (`@media print` hides chrome and toolbars)
-  - **Performance & caching:** Route/drawer code splitting (`12.8 kB` entry chunk, `4.1 kB` CSS, `0` warnings), user-scoped SWR dashboard cache & profiles dedupe cache (cleared on sign-out; doc body/version always fetched fresh), and immutable Vercel `/assets/*` caching headers.
+  - **Performance & caching:** Route/drawer code splitting (`13.4 kB` entry chunk, `4.1 kB` CSS, `0` warnings), `vite:preloadError` stale-chunk reload recovery, user-scoped SWR dashboard cache & profiles dedupe cache (cleared on sign-out; doc body/version always fetched fresh), and immutable Vercel `/assets/*` caching headers.
 - **File import (max 2 MB):** Upload button or drag-and-drop overlay supporting:
   - **`.txt`** — converted directly to ProseMirror paragraphs (no HTML parsing)
   - **`.md`** — parsed with `marked` (GFM) → sanitized with `DOMPurify` → ProseMirror JSON
@@ -33,7 +33,6 @@ Focused on a rock-solid core loop rather than Google Docs bloat: **create, forma
   - Viewers see a calm read-only banner with the editor disabled.
   - Editors can edit and rename, cannot delete or modify sharing, and cannot reassign `owner_id`.
   - Owners manage sharing, role changes (`Viewer` ↔ `Editor`), revocation, and deletion.
-- **Export (stretch):** Download as **Markdown (`.md`)** or **Print / Save as PDF** (`@media print` hides chrome and toolbars).
 
 ### Intentionally Out of Scope
 
@@ -52,7 +51,7 @@ Focused on a rock-solid core loop rather than Google Docs bloat: **create, forma
 | **Bob Patel** | `bob@ajaia.demo` | `DemoPass123!` | *Onboarding Checklist* (shared w/ Alice as **viewer**) |
 | **Charlie Kim** | `charlie@ajaia.demo` | `DemoPass123!` | *API Design Notes* (unshared) |
 
-> **Note:** Supabase Cloud's public signup validator rejects `.demo` TLDs. These accounts are provisioned via the Admin API (`npm run seed`) with `email_confirm: true` so reviewers can sign in immediately without email verification.
+> **Note:** Supabase Cloud's public signup validator rejects `.demo` TLDs. The live demo accounts were seeded via idempotent SQL (matching `npm run seed`, which uses the Admin API with `email_confirm: true`) so reviewers can sign in immediately without email verification.
 
 ---
 
@@ -113,9 +112,9 @@ Open the printed local URL (default `http://localhost:5173`).
 npm run dev        # Start Vite dev server
 npm run typecheck  # Run TypeScript check (tsc --noEmit)
 npm run build      # Typecheck + production Vite build
-npm test           # Runs Vitest unit tests (23 tests). Also runs rls.integration.test.ts if SUPABASE_SECRET_KEY is set; skips otherwise.
+npm test           # Runs offline Vitest unit tests (43 tests). Also runs rls.integration.test.ts only if VITE_SUPABASE_URL (or SUPABASE_URL), VITE_SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY are all set; skips otherwise.
 npm run test:watch # Watch mode for local development
-npm run test:rls   # Runs 8 live Supabase RLS & concurrency tests (requires URL, publishable key & SUPABASE_SECRET_KEY; skips exit 0 if unset)
+npm run test:rls   # Runs 8 live Supabase RLS & concurrency tests (requires all 3 env vars: VITE_SUPABASE_URL or SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY; skips exit 0 if unset)
 npm run seed       # Idempotently seed demo users & sample documents (requires SUPABASE_SECRET_KEY)
 npm run preview    # Preview the built dist/ bundle locally
 ```
@@ -124,7 +123,7 @@ npm run preview    # Preview the built dist/ bundle locally
 
 ## Deployment (Vercel + Supabase Cloud)
 
-1. Initialize Git (if not yet initialized), commit, and push the repository to GitHub (`.gitignore` excludes `.env*` except `.env.example`).
+1. Repository is live on GitHub at [mohdyaseen-ind/collabdocs-ajaia](https://github.com/mohdyaseen-ind/collabdocs-ajaia) (`main`); `.gitignore` excludes `.env*` except `.env.example`.
 2. Import the repo into **Vercel** (auto-detects Vite; `vercel.json` handles SPA rewrites and security headers).
 3. Add Vercel environment variables:
    - `VITE_SUPABASE_URL`

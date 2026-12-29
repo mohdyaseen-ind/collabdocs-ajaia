@@ -221,12 +221,33 @@ export function parseMarkdownWithWarnings(markdown: string): {
   return { content, warnings: notes };
 }
 
+function isDynamicImportError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'ChunkLoadError') return true;
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('loading chunk') ||
+    msg.includes('failed to fetch module')
+  );
+}
+
 export async function parseDocxBufferToDoc(
   arrayBuffer: ArrayBuffer,
 ): Promise<{ content: ProseMirrorDoc; warnings: string[] }> {
+  let mammothMod: typeof import('mammoth') & { default?: typeof import('mammoth') };
   try {
     // Code-split mammoth so .docx parsing does not bloat the initial login/dashboard bundle.
-    const mammothMod = await import('mammoth');
+    mammothMod = await import('mammoth');
+  } catch (err) {
+    throw new ImportValidationError(
+      'Could not load the .docx importer right now. Check your connection, reload the page, and try again.',
+      { cause: err },
+    );
+  }
+
+  try {
     const mammoth = (mammothMod.default ?? mammothMod) as typeof import('mammoth');
     // Mammoth's Node entrypoint expects `{ buffer }`, while its browser build expects `{ arrayBuffer }`.
     const maybeProcess = (globalThis as { process?: { versions?: { node?: string } } }).process;
@@ -262,6 +283,12 @@ export async function parseDocxBufferToDoc(
       warnings: [...notes, ...mammothWarnings].slice(0, 5),
     };
   } catch (err) {
+    if (isDynamicImportError(err)) {
+      throw new ImportValidationError(
+        'Could not load the .docx importer right now. Check your connection, reload the page, and try again.',
+        { cause: err },
+      );
+    }
     throw new ImportValidationError(
       'Could not read this .docx file. Make sure it is a valid Word document (.docx, not legacy .doc or a renamed file).',
       { cause: err },

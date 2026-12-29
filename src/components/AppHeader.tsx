@@ -148,7 +148,7 @@ export function AppHeader({ onBeforeLeave, rightSlot }: AppHeaderProps) {
               color="inherit"
               sx={{
                 minWidth: 0,
-                borderRadius: 999,
+                borderRadius: '999px',
                 borderColor: 'divider',
                 bgcolor: 'background.paper',
                 py: 0.5,

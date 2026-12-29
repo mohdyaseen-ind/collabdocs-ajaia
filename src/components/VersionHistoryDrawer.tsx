@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSONContent } from '@tiptap/core';
-import Close from '@mui/icons-material/Close';
-import History from '@mui/icons-material/History';
-import Restore from '@mui/icons-material/Restore';
+import CloseOutlined from '@mui/icons-material/CloseOutlined';
+import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
+import RestoreOutlined from '@mui/icons-material/RestoreOutlined';
 import SaveOutlined from '@mui/icons-material/SaveOutlined';
 import VisibilityOffOutlined from '@mui/icons-material/VisibilityOffOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
@@ -170,6 +170,7 @@ export function VersionHistoryDrawer({
   onClose,
   onRestore,
 }: VersionHistoryDrawerProps) {
+  const loadSeqRef = useRef(0);
   const titleId = useId();
   const noteInputId = useId();
 
@@ -184,6 +185,7 @@ export function VersionHistoryDrawer({
 
   const loadSnapshots = useCallback(async () => {
     if (!supabase || !open) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
 
@@ -198,6 +200,7 @@ export function VersionHistoryDrawer({
         fetchProfilesDirectory(),
       ]);
 
+      if (seq !== loadSeqRef.current) return;
       if (versionErr) throw versionErr;
 
       const profilesById = new Map<string, AuthorSummary>(
@@ -210,21 +213,29 @@ export function VersionHistoryDrawer({
 
       setSnapshots(mapped);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not load version history.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [documentId, open]);
 
   useEffect(() => {
-    if (!open) return;
+    loadSeqRef.current += 1;
     setSnapshots([]);
     setNote('');
     setExpandedId(null);
+    setLoading(false);
     setRestoringId(null);
     setSavingSnapshot(false);
     setNotice(null);
     setError(null);
+  }, [documentId, open]);
+
+  useEffect(() => {
+    if (!open) return;
     void loadSnapshots();
   }, [loadSnapshots, open]);
 
@@ -236,15 +247,20 @@ export function VersionHistoryDrawer({
 
     try {
       const trimmedNote = note.trim();
-      const { error: rpcErr } = await supabase.rpc('create_document_snapshot', {
+      const { data: snapshotId, error: rpcErr } = await supabase.rpc('create_document_snapshot', {
         p_doc_id: documentId,
         p_note: trimmedNote || null,
       });
 
       if (rpcErr) throw rpcErr;
 
-      setNote('');
-      setNotice('Saved a new snapshot.');
+      const existing = snapshotId ? snapshots.find((s) => s.id === snapshotId) : undefined;
+      if (existing) {
+        setNotice(`Snapshot for v${existing.version} already exists.`);
+      } else {
+        setNote('');
+        setNotice('Saved a new snapshot.');
+      }
       await loadSnapshots();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save snapshot.');
@@ -297,7 +313,7 @@ export function VersionHistoryDrawer({
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <History fontSize="small" sx={{ color: 'primary.main', flexShrink: 0 }} />
+              <HistoryOutlined fontSize="small" sx={{ color: 'primary.main', flexShrink: 0 }} />
               <Typography id={titleId} variant="h6" component="h2" sx={{ fontSize: '1.05rem', lineHeight: 1.3 }}>
                 Version history
               </Typography>
@@ -319,7 +335,7 @@ export function VersionHistoryDrawer({
                 '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
               }}
             >
-              <Close fontSize="small" />
+              <CloseOutlined fontSize="small" />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -373,7 +389,6 @@ export function VersionHistoryDrawer({
                   type="text"
                   size="small"
                   fullWidth
-                  autoFocus
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   onKeyDown={(e) => {
@@ -609,7 +624,7 @@ export function VersionHistoryDrawer({
                             isRestoring ? (
                               <CircularProgress size={13} color="inherit" />
                             ) : (
-                              <Restore sx={{ fontSize: 16 }} />
+                              <RestoreOutlined sx={{ fontSize: 16 }} />
                             )
                           }
                           sx={{
@@ -681,6 +696,16 @@ export function VersionHistoryDrawer({
                 );
               })}
             </Stack>
+          )}
+
+          {!loading && snapshots.length >= 100 && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 1.5, textAlign: 'center' }}
+            >
+              Showing the 100 most recent snapshots.
+            </Typography>
           )}
         </Box>
       </Box>

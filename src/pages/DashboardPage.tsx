@@ -11,7 +11,6 @@ import Divider from '@mui/material/Divider';
 import FormControl from '@mui/material/FormControl';
 import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
-import InputLabel from '@mui/material/InputLabel';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import MenuItem from '@mui/material/MenuItem';
@@ -24,14 +23,14 @@ import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import Check from '@mui/icons-material/Check';
-import Close from '@mui/icons-material/Close';
+import CheckOutlined from '@mui/icons-material/CheckOutlined';
+import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import NoteAddOutlined from '@mui/icons-material/NoteAddOutlined';
 import PeopleOutlined from '@mui/icons-material/PeopleOutlined';
-import Search from '@mui/icons-material/Search';
+import SearchOutlined from '@mui/icons-material/SearchOutlined';
 import ShareOutlined from '@mui/icons-material/ShareOutlined';
 import { AppHeader } from '../components/AppHeader';
 import { Avatar } from '../components/Avatar';
@@ -135,10 +134,10 @@ export function DashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState<DashboardDocItem | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const loadDocuments = useCallback(async (options?: { background?: boolean }) => {
+  const loadDocuments = useCallback(async (options?: { background?: boolean; preserveError?: boolean }) => {
     if (!supabase || !userId) return;
     if (!options?.background) setLoading(true);
-    setError(null);
+    if (!options?.preserveError) setError(null);
 
     try {
       const [{ data: docs, error: docsErr }, { data: shares, error: sharesErr }, profiles] =
@@ -227,14 +226,7 @@ export function DashboardPage() {
         .select('id')
         .single();
 
-      if (insertErr) {
-        if (insertErr.code === '23514' || insertErr.message.includes('octet_length')) {
-          throw new Error(
-            'This file expanded past the 5 MB document content limit. Try a smaller file.',
-          );
-        }
-        throw insertErr;
-      }
+      if (insertErr) throw insertErr;
       if (userId) dashboardListCache.invalidate(userId);
       navigate(`/doc/${data.id}`);
     } catch (err) {
@@ -263,21 +255,19 @@ export function DashboardPage() {
         .select('id')
         .single();
 
-      if (insertErr) {
-        if (insertErr.code === '23514' || insertErr.message.includes('octet_length')) {
-          throw new Error(
-            'This file expanded past the 5 MB document content limit. Try a smaller file.',
-          );
-        }
-        throw insertErr;
-      }
+      if (insertErr) throw insertErr;
       if (userId) dashboardListCache.invalidate(userId);
       setStatusMessage(`Imported "${parsed.title}".`);
       navigate(`/doc/${data.id}`, {
         state: { importWarnings: parsed.warnings },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import file.');
+      const msg = err instanceof Error ? err.message : '';
+      if (/dynamically imported module|importing a module script failed|chunkloaderror/i.test(msg)) {
+        setError('A newer version of CollabDocs is available. Refresh the page and try importing again.');
+      } else {
+        setError(msg || 'Failed to import file.');
+      }
       setStatusMessage('');
     } finally {
       setImporting(false);
@@ -310,7 +300,7 @@ export function DashboardPage() {
       if (updateErr) throw updateErr;
       if (!data) {
         setError('This document changed in another session. Refreshing list.');
-        await loadDocuments();
+        await loadDocuments({ preserveError: true });
       } else {
         setItems((prev) => {
           const next = prev
@@ -700,18 +690,12 @@ export function DashboardPage() {
               sx={{ alignItems: { xs: 'stretch', sm: 'center' }, flexShrink: 0 }}
             >
               <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 156 } }}>
-                <InputLabel id="doc-sort-label" className="sr-only">
-                  Sort by
-                </InputLabel>
                 <Select
-                  id="doc-sort"
-                  labelId="doc-sort-label"
-                  name="doc-sort"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortOrder)}
                   inputProps={{
-                    id: 'doc-sort-input',
-                    name: 'doc-sort',
+                    id: 'dashboard-sort-select',
+                    name: 'sort',
                     'aria-label': 'Sort documents',
                   }}
                 >
@@ -732,7 +716,7 @@ export function DashboardPage() {
                   input: {
                     startAdornment: (
                       <InputAdornment position="start">
-                        <Search
+                        <SearchOutlined
                           fontSize="small"
                           aria-hidden="true"
                           sx={{ color: 'text.disabled', fontSize: 18 }}
@@ -943,7 +927,7 @@ export function DashboardPage() {
                                             },
                                           }}
                                         >
-                                          <Check sx={{ fontSize: 16 }} aria-hidden="true" />
+                                          <CheckOutlined sx={{ fontSize: 16 }} aria-hidden="true" />
                                         </IconButton>
                                       </span>
                                     </Tooltip>
@@ -963,7 +947,7 @@ export function DashboardPage() {
                                             '&:hover': { bgcolor: 'secondary.light' },
                                           }}
                                         >
-                                          <Close sx={{ fontSize: 16 }} aria-hidden="true" />
+                                          <CloseOutlined sx={{ fontSize: 16 }} aria-hidden="true" />
                                         </IconButton>
                                       </span>
                                     </Tooltip>

@@ -59,7 +59,6 @@ export function ConfirmDialog({
       }}
     >
       <DialogTitle
-        id={titleId}
         sx={{
           display: 'flex',
           alignItems: 'flex-start',
@@ -73,7 +72,7 @@ export function ConfirmDialog({
           color: 'text.primary',
         }}
       >
-        <span>{title}</span>
+        <span id={titleId}>{title}</span>
         <IconButton
           size="small"
           disabled={busy}

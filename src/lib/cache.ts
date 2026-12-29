@@ -15,6 +15,7 @@ export class TtlCache<T> {
   private readonly ttlMs: number;
   private readonly entries = new Map<string, CacheEntry<T>>();
   private readonly inFlight = new Map<string, Promise<T>>();
+  private generation = 0;
 
   constructor(ttlMs: number) {
     this.ttlMs = ttlMs;
@@ -41,10 +42,13 @@ export class TtlCache<T> {
   }
 
   invalidate(key?: string): void {
+    this.generation += 1;
     if (key === undefined) {
       this.entries.clear();
+      this.inFlight.clear();
     } else {
       this.entries.delete(key);
+      this.inFlight.delete(key);
     }
   }
 
@@ -57,9 +61,12 @@ export class TtlCache<T> {
       if (existingPromise) return existingPromise;
     }
 
+    const capturedGeneration = this.generation;
     const promise = loader()
       .then((value) => {
-        this.set(key, value);
+        if (this.generation === capturedGeneration && this.inFlight.get(key) === promise) {
+          this.set(key, value);
+        }
         return value;
       })
       .finally(() => {

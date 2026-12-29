@@ -1,9 +1,10 @@
 import { crc32 } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ImportValidationError,
   MAX_IMPORT_BYTES,
   parseDocxBufferToDoc,
+  parseImportFile,
   parseMarkdownWithWarnings,
   parsePlainTextToDoc,
   sanitizeImportedHtml,
@@ -210,5 +211,117 @@ describe('importFile', () => {
   it('throws a friendly ImportValidationError for corrupt .docx archives', async () => {
     const junk = new TextEncoder().encode('not a real zip archive').buffer;
     await expect(parseDocxBufferToDoc(junk)).rejects.toThrow(ImportValidationError);
+  });
+
+  it('strips <svg> and <object> elements including their contents', () => {
+    const dirty =
+      '<p>Safe</p><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><text>hidden</text></svg><object data="evil.swf"><param name="x" value="1" />fallback</object>';
+    const clean = sanitizeImportedHtml(dirty, { preserveSafeContainers: true });
+    expect(clean).toBe('<p>Safe</p>');
+  });
+
+  it('parses .txt and .md files end-to-end via parseImportFile and rejects empty files', async () => {
+    const txtFile = new File(['First line\nSecond line'], 'my_notes.txt', { type: 'text/plain' });
+    const txtResult = await parseImportFile(txtFile);
+    expect(txtResult.title).toBe('my notes');
+    expect(txtResult.sourceType).toBe('txt');
+    expect(txtResult.warnings).toEqual([]);
+    expect(txtResult.content.content).toHaveLength(2);
+
+    const mdFile = new File(['# Heading\n\nBody text'], 'design-spec.md', { type: 'text/markdown' });
+    const mdResult = await parseImportFile(mdFile);
+    expect(mdResult.title).toBe('design spec');
+    expect(mdResult.sourceType).toBe('md');
+    expect(mdResult.warnings).toEqual([]);
+    expect(mdResult.content.content?.[0]?.type).toBe('heading');
+
+    await expect(parseImportFile(new File([], 'empty.txt', { type: 'text/plain' }))).rejects.toThrow(
+      ImportValidationError,
+    );
+
+    const whitespaceMd = await parseImportFile(new File(['   \n\t  '], 'blank.md', { type: 'text/markdown' }));
+    expect(whitespaceMd.content).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
+  });
+
+  it('remaps Word Heading 4 to H3 and emits warnings for tables and links in .docx files', async () => {
+    const docxWithExtras = buildMinimalZip([
+      {
+        name: '[Content_Types].xml',
+        content:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+          '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+          '</Types>',
+      },
+      {
+        name: '_rels/.rels',
+        content:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+          '</Relationships>',
+      },
+      {
+        name: 'word/styles.xml',
+        content:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+          '<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="Heading 4"/></w:style>' +
+          '</w:styles>',
+      },
+      {
+        name: 'word/_rels/document.xml.rels',
+        content:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>' +
+          '</Relationships>',
+      },
+      {
+        name: 'word/document.xml',
+        content:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+          '<w:body>' +
+          '<w:p><w:pPr><w:pStyle w:val="Heading4"/></w:pPr><w:r><w:t>Subheading Four</w:t></w:r></w:p>' +
+          '<w:p><w:hyperlink r:id="rId2"><w:r><w:t>Docs Link</w:t></w:r></w:hyperlink></w:p>' +
+          '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Col A</w:t></w:r></w:p></w:tc>' +
+          '<w:tc><w:p><w:r><w:t>Col B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+          '</w:body></w:document>',
+      },
+    ]);
+
+    const { content, warnings } = await parseDocxBufferToDoc(docxWithExtras);
+    const json = JSON.stringify(content);
+
+    expect(content.content?.[0]?.type).toBe('heading');
+    expect(content.content?.[0]?.attrs?.level).toBe(3);
+    expect(json).toContain('Subheading Four');
+    expect(json).toContain('Docs Link');
+    expect(json).not.toContain('https://example.com');
+    expect(json).toContain('Col A | Col B');
+    expect(warnings).toContain('Tables were converted to plain text rows because table blocks are not supported.');
+    expect(warnings).toContain('Hyperlink text was kept; link URLs are stripped during import.');
+  });
+
+  it('surfaces a reload message instead of corrupt-file error when mammoth chunk loading fails', async () => {
+    vi.resetModules();
+    vi.doMock('mammoth', () => {
+      throw new TypeError('Failed to fetch dynamically imported module: https://example.com/mammoth.js');
+    });
+
+    try {
+      const freshModule = await import('../src/lib/importFile');
+      await expect(freshModule.parseDocxBufferToDoc(new ArrayBuffer(8))).rejects.toThrow(
+        /Could not load the \.docx importer right now.*reload the page/i,
+      );
+    } finally {
+      vi.doUnmock('mammoth');
+      vi.resetModules();
+    }
   });
 });

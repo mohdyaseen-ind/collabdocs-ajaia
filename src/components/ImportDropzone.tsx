@@ -127,7 +127,7 @@ export function ImportDropArea({ onDropFile, children }: DropOverlayProps) {
           >
             <UploadFileOutlinedIcon sx={{ fontSize: 20 }} aria-hidden="true" />
           </Paper>
-          <Typography variant="h6" sx={{ mt: 2, fontWeight: 600, color: 'text.primary' }}>
+          <Typography variant="h6" component="p" sx={{ mt: 2, fontWeight: 600, color: 'text.primary' }}>
             Drop to import as a new document
           </Typography>
           <Typography variant="body2" sx={{ mt: 0.5, color: 'text.secondary' }}>

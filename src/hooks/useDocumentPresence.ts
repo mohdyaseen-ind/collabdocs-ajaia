@@ -82,7 +82,12 @@ export function useDocumentPresence({
     channel
       .on('presence', { event: 'sync' }, syncPresence)
       .subscribe((status) => {
-        if (cancelled || status !== 'SUBSCRIBED') return;
+        if (cancelled) return;
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setParticipants([]);
+          return;
+        }
+        if (status !== 'SUBSCRIBED') return;
         void channel
           .track({
             userId,

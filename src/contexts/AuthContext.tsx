@@ -43,7 +43,7 @@ function friendlyAuthError(message: string, code?: string): string {
   ) {
     return "Too many signup emails were sent recently (Supabase's free built-in mailer is capped at a couple per hour). Use a one-click demo account below, wait a while, or turn off 'Confirm email' in Supabase Auth settings.";
   }
-  if (normalizedCode === 'email_address_invalid' || lower.includes('email address') && lower.includes('invalid')) {
+  if (normalizedCode === 'email_address_invalid' || (lower.includes('email address') && lower.includes('invalid'))) {
     return "That email domain isn't accepted for new signups. Try a standard domain or click one of the seeded demo accounts below.";
   }
   if (normalizedCode === 'weak_password' || lower.includes('weak password') || lower.includes('password should be at least')) {
@@ -83,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Prevent duplicate GET /rest/v1/profiles calls caused by getSession() + INITIAL_SESSION
   // firing back-to-back (and on silent TOKEN_REFRESHED events for the same user).
+  const mountedRef = useRef(true);
   const loadedProfileUserIdRef = useRef<string | null>(null);
   const inFlightProfileUserIdRef = useRef<string | null>(null);
 
@@ -110,13 +111,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     inFlightProfileUserIdRef.current = user.id;
     try {
       let loaded = await fetchProfile(user.id);
+      if (!mountedRef.current || inFlightProfileUserIdRef.current !== user.id) return;
       if (!loaded) {
         // Brief retry in case the auth.users trigger just fired on signup.
         await new Promise((resolve) => setTimeout(resolve, 250));
+        if (!mountedRef.current || inFlightProfileUserIdRef.current !== user.id) return;
         loaded = await fetchProfile(user.id);
       }
 
-      if (inFlightProfileUserIdRef.current !== user.id) return;
+      if (!mountedRef.current || inFlightProfileUserIdRef.current !== user.id) return;
 
       loadedProfileUserIdRef.current = user.id;
       setProfile(
@@ -138,9 +141,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     if (!supabase) {
       setLoading(false);
-      return;
+      return () => {
+        mountedRef.current = false;
+      };
     }
 
     let active = true;
@@ -177,6 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      mountedRef.current = false;
       subscription.unsubscribe();
     };
   }, [loadProfileForUser]);
@@ -226,13 +233,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    loadedProfileUserIdRef.current = null;
-    inFlightProfileUserIdRef.current = null;
-    clearAllClientCaches();
-    setProfile(null);
-    setSession(null);
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+    } finally {
+      loadedProfileUserIdRef.current = null;
+      inFlightProfileUserIdRef.current = null;
+      clearAllClientCaches();
+      setProfile(null);
+      setSession(null);
+    }
   }, []);
 
   const refreshProfile = useCallback(async () => {

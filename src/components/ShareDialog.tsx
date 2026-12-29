@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
-import Close from '@mui/icons-material/Close';
+import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import DeleteOutlineOutlined from '@mui/icons-material/DeleteOutlineOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import PersonAddOutlined from '@mui/icons-material/PersonAddOutlined';
@@ -56,6 +56,7 @@ export function ShareDialog({
   onClose,
   onSharesChanged,
 }: ShareDialogProps) {
+  const loadSeqRef = useRef(0);
   const onSharesChangedRef = useRef(onSharesChanged);
   onSharesChangedRef.current = onSharesChanged;
 
@@ -76,6 +77,7 @@ export function ShareDialog({
 
   const loadShares = useCallback(async () => {
     if (!supabase || !open) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
 
@@ -89,6 +91,7 @@ export function ShareDialog({
         fetchProfilesDirectory(),
       ]);
 
+      if (seq !== loadSeqRef.current) return;
       if (shareErr) throw shareErr;
 
       const byId = new Map((profileRows ?? []).map((p) => [p.id, p]));
@@ -109,20 +112,29 @@ export function ShareDialog({
       setDirectory(profileRows ?? []);
       onSharesChangedRef.current?.(mapped.length);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not load sharing settings.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [documentId, open]);
 
   useEffect(() => {
-    if (!open) return;
+    loadSeqRef.current += 1;
     setShares([]);
+    setDirectory([]);
     setEmail('');
     setRole('viewer');
+    setLoading(false);
     setBusyShareId(null);
     setNotice(null);
     setError(null);
+  }, [documentId, open]);
+
+  useEffect(() => {
+    if (!open) return;
     void loadShares();
   }, [loadShares, open]);
 
@@ -259,10 +271,10 @@ export function ShareDialog({
       maxWidth="sm"
       aria-labelledby={titleId}
     >
-      <DialogTitle id={titleId} sx={{ px: 3, pt: 2.5, pb: 1.5 }}>
+      <DialogTitle sx={{ px: 3, pt: 2.5, pb: 1.5 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography component="span" variant="h6" sx={{ display: 'block', lineHeight: 1.3 }}>
+            <Typography id={titleId} component="span" variant="h6" sx={{ display: 'block', lineHeight: 1.3 }}>
               Share document
             </Typography>
             <Typography
@@ -284,7 +296,7 @@ export function ShareDialog({
                 '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
               }}
             >
-              <Close fontSize="small" />
+              <CloseOutlined fontSize="small" />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -337,7 +349,6 @@ export function ShareDialog({
                   id={roleSelectId}
                   labelId={roleLabelId}
                   label="Role"
-                  name="collaborator-role"
                   value={role}
                   onChange={(e) => setRole(e.target.value as ShareRole)}
                   inputProps={{
@@ -533,9 +544,7 @@ export function ShareDialog({
 
               {shares.map((entry) => {
                 const rowBusy = busyShareId === entry.id;
-                const rowLabelId = `share-role-label-${entry.id}`;
                 const rowSelectId = `share-role-${entry.id}`;
-                const rowForId = `share-role-for-${entry.id}`;
 
                 return (
                   <Fragment key={entry.id}>
@@ -580,16 +589,10 @@ export function ShareDialog({
                       {isOwner ? (
                         <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0, alignItems: 'center' }}>
                           <FormControl size="small" sx={{ minWidth: 104 }}>
-                            <InputLabel id={rowLabelId} className="sr-only">
-                              Role for {entry.profile.full_name}
-                            </InputLabel>
                             <Select
                               id={rowSelectId}
-                              labelId={rowLabelId}
-                              name={rowSelectId}
                               disabled={rowBusy}
                               value={entry.role}
-                              aria-describedby={rowForId}
                               onChange={(e) =>
                                 void handleRoleChange(entry, e.target.value as ShareRole)
                               }
@@ -603,9 +606,6 @@ export function ShareDialog({
                               <MenuItem value="viewer">Viewer</MenuItem>
                               <MenuItem value="editor">Editor</MenuItem>
                             </Select>
-                            <span id={rowForId} className="sr-only">
-                              for {entry.profile.full_name}
-                            </span>
                           </FormControl>
                           <Tooltip title="Remove access">
                             <span>

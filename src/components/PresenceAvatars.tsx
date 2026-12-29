@@ -71,7 +71,7 @@ export function PresenceAvatars({ participants }: PresenceAvatarsProps) {
         flexShrink: 0,
         alignItems: 'center',
         gap: { xs: 0, sm: 0.75 },
-        borderRadius: 999,
+        borderRadius: '999px',
         borderColor: 'divider',
         bgcolor: 'background.paper',
         py: 0.25,

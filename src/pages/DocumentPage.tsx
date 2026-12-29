@@ -297,7 +297,7 @@ export function DocumentPage() {
       const [
         { data: ownerProfile, error: ownerErr },
         { data: shareRows, error: sharesErr },
-        { count: initialOpenComments },
+        { count: initialOpenComments, error: commentsCountErr },
       ] = await Promise.all([
         supabase
           .from('profiles')
@@ -315,6 +315,9 @@ export function DocumentPage() {
       if (token !== activeLoadTokenRef.current) return;
       if (ownerErr) throw ownerErr;
       if (sharesErr) throw sharesErr;
+      if (commentsCountErr) {
+        console.warn('Could not load open comment count:', commentsCountErr.message);
+      }
 
       const owner: ProfileRow = ownerProfile ?? {
         id: doc.owner_id,
@@ -334,7 +337,7 @@ export function DocumentPage() {
         role,
         shareCount: (shareRows ?? []).length,
       });
-      setOpenCommentsCount(initialOpenComments ?? 0);
+      setOpenCommentsCount(commentsCountErr ? 0 : (initialOpenComments ?? 0));
       setTitle(doc.title);
       lastSavedTitleRef.current = doc.title;
       setContent(doc.content);
@@ -447,34 +450,62 @@ export function DocumentPage() {
 
   const handleReloadLatest = async () => {
     if (!supabase || !id || reloading) return;
+    const token = activeLoadTokenRef.current;
     setReloading(true);
+    setActionError(null);
     try {
-      const { data: doc, error } = await supabase
-        .from('documents')
-        .select('id, owner_id, title, content, version, source_type, created_at, updated_at')
-        .eq('id', id)
-        .maybeSingle();
+      const [{ data: doc, error }, { data: shareRows, error: sharesErr }] = await Promise.all([
+        supabase
+          .from('documents')
+          .select('id, owner_id, title, content, version, source_type, created_at, updated_at')
+          .eq('id', id)
+          .maybeSingle(),
+        supabase.from('document_shares').select('id, user_id, role').eq('document_id', id),
+      ]);
+      if (token !== activeLoadTokenRef.current) return;
       if (error) throw error;
       if (!doc) {
         setNotFound(true);
         return;
       }
+      if (sharesErr) throw sharesErr;
 
-      setLoaded((prev) => (prev ? { ...prev, doc } : prev));
+      const docIsOwner = doc.owner_id === userId;
+      const myShare = (shareRows ?? []).find((s) => s.user_id === userId);
+      const nextRole: DocumentRole = docIsOwner ? 'owner' : (myShare?.role ?? 'viewer');
+
+      setLoaded((prev) =>
+        prev
+          ? {
+              ...prev,
+              doc,
+              role: nextRole,
+              shareCount: (shareRows ?? []).length,
+            }
+          : prev,
+      );
       setTitle(doc.title);
       lastSavedTitleRef.current = doc.title;
       setTitleError(null);
       setContent(doc.content);
       setContentResetKey((k) => k + 1);
+      coordinatorRef.current?.setReadonly(nextRole === 'viewer');
       coordinatorRef.current?.resetFromServer(doc.version, doc.updated_at, {
         title: doc.title,
         content: doc.content,
       });
-      announce('Reloaded latest version from server');
+      announce(
+        nextRole === 'viewer'
+          ? 'Reloaded latest version (now view only)'
+          : 'Reloaded latest version from server',
+      );
     } catch (err) {
-      announce(err instanceof Error ? err.message : 'Failed to reload document');
+      if (token !== activeLoadTokenRef.current) return;
+      const message = err instanceof Error ? err.message : 'Failed to reload document';
+      setActionError(message);
+      announce(message);
     } finally {
-      setReloading(false);
+      if (token === activeLoadTokenRef.current) setReloading(false);
     }
   };
 
@@ -505,16 +536,21 @@ export function DocumentPage() {
   }) => {
     if (!supabase || !id || readonly) return;
 
-    // Ensure pending local changes are flushed and snapshotted before restoring.
     const coordinator = coordinatorRef.current;
-    if (
-      coordinator &&
-      coordinator.getSnapshot().isDirty &&
-      coordinator.getSnapshot().status !== 'conflict'
-    ) {
+    const preSnapshot = coordinator?.getSnapshot();
+    if (preSnapshot?.status === 'conflict' || preSnapshot?.hasAccessLost) {
+      throw new Error(
+        preSnapshot.hasAccessLost
+          ? 'You no longer have access to restore this document.'
+          : 'This document changed in another session. Reload the latest version before restoring.',
+      );
+    }
+
+    // Ensure pending local changes are flushed and snapshotted before restoring.
+    if (coordinator && coordinator.getSnapshot().isDirty) {
       await coordinator.flush();
       const postFlush = coordinator.getSnapshot();
-      if (postFlush.status === 'conflict' || postFlush.status === 'error') {
+      if (postFlush.status === 'conflict' || postFlush.status === 'error' || postFlush.hasAccessLost) {
         throw new Error(postFlush.errorMessage ?? 'Save your pending changes before restoring.');
       }
     }
@@ -548,6 +584,20 @@ export function DocumentPage() {
       throw new Error('This document changed in another session. Reload the latest version first.');
     }
 
+    setLoaded((prev) =>
+      prev
+        ? {
+            ...prev,
+            doc: {
+              ...prev.doc,
+              title: snapshot.title,
+              content: snapshot.content,
+              version: data.version,
+              updated_at: data.updated_at,
+            },
+          }
+        : prev,
+    );
     setTitle(snapshot.title);
     lastSavedTitleRef.current = snapshot.title;
     setTitleError(null);

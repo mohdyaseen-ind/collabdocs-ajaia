@@ -63,4 +63,48 @@ describe('TtlCache', () => {
     expect(dashboardListCache.getFresh('bob')).toBeUndefined();
     expect(profilesDirectoryCache.getFresh('directory')).toBeUndefined();
   });
+
+  it('prevents an in-flight load from repopulating the cache after clearAllClientCaches()', async () => {
+    let resolveLoad!: (value: []) => void;
+    const loader = () =>
+      new Promise<[]>((resolve) => {
+        resolveLoad = resolve;
+      });
+
+    const pending = dashboardListCache.getOrLoad('alice', loader);
+    clearAllClientCaches();
+    resolveLoad([]);
+
+    expect(await pending).toEqual([]);
+    expect(dashboardListCache.getFresh('alice')).toBeUndefined();
+    expect(dashboardListCache.getStale('alice')).toBeUndefined();
+  });
+
+  it('bypasses a fresh cached value when force: true is passed', async () => {
+    const cache = new TtlCache<string>(10_000);
+    cache.set('k', 'old');
+
+    const loader = vi.fn(async () => 'new');
+    expect(await cache.getOrLoad('k', loader)).toBe('old');
+    expect(loader).not.toHaveBeenCalled();
+
+    expect(await cache.getOrLoad('k', loader, { force: true })).toBe('new');
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(cache.getFresh('k')).toBe('new');
+  });
+
+  it('recovers cleanly after a rejected loader so subsequent calls succeed', async () => {
+    const cache = new TtlCache<string>(10_000);
+    const failing = vi.fn(async () => {
+      throw new Error('network blip');
+    });
+    const succeeding = vi.fn(async () => 'recovered');
+
+    await expect(cache.getOrLoad('k', failing)).rejects.toThrow('network blip');
+    expect(cache.getFresh('k')).toBeUndefined();
+
+    await expect(cache.getOrLoad('k', succeeding)).resolves.toBe('recovered');
+    expect(succeeding).toHaveBeenCalledTimes(1);
+    expect(cache.getFresh('k')).toBe('recovered');
+  });
 });

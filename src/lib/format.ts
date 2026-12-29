@@ -24,7 +24,9 @@ export function sanitizeDocTitle(
   options: { stripExtension?: boolean; fallback?: string; maxLength?: number } = {},
 ): string {
   const { stripExtension = false, fallback = 'Untitled Document', maxLength = 120 } = options;
-  let cleaned = raw;
+  // Strip non-whitespace ASCII control chars (including \u0000, which PostgREST/Postgres
+  // rejects with 22P05) while letting \t, \n, \r, \v, \f collapse cleanly to spaces below.
+  let cleaned = raw.replace(/[\u0000-\u0008\u000E-\u001F\u007F]/g, '');
 
   if (stripExtension) {
     cleaned = cleaned.replace(/\.[^.]+$/, '');

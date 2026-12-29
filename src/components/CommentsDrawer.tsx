@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import ChatBubbleOutlineOutlined from '@mui/icons-material/ChatBubbleOutlineOutlined';
-import Check from '@mui/icons-material/Check';
+import CheckOutlined from '@mui/icons-material/CheckOutlined';
 import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined';
-import Close from '@mui/icons-material/Close';
+import CloseOutlined from '@mui/icons-material/CloseOutlined';
 import DeleteOutlineOutlined from '@mui/icons-material/DeleteOutlineOutlined';
-import Replay from '@mui/icons-material/Replay';
-import Send from '@mui/icons-material/Send';
+import ReplayOutlined from '@mui/icons-material/ReplayOutlined';
+import SendOutlined from '@mui/icons-material/SendOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -317,7 +317,7 @@ export function CommentsDrawer({
                 '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
               }}
             >
-              <Close fontSize="small" />
+              <CloseOutlined fontSize="small" />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -559,9 +559,9 @@ export function CommentsDrawer({
                               isBusy ? (
                                 <CircularProgress size={12} color="inherit" />
                               ) : row.resolved ? (
-                                <Replay sx={{ fontSize: 15 }} />
+                                <ReplayOutlined sx={{ fontSize: 15 }} />
                               ) : (
-                                <Check sx={{ fontSize: 15 }} />
+                                <CheckOutlined sx={{ fontSize: 15 }} />
                               )
                             }
                             sx={{
@@ -641,7 +641,6 @@ export function CommentsDrawer({
             multiline
             rows={3}
             fullWidth
-            autoFocus
             size="small"
             value={body}
             onChange={(e) => setBody(e.target.value)}
@@ -711,7 +710,7 @@ export function CommentsDrawer({
                 submitting ? (
                   <CircularProgress size={13} color="inherit" />
                 ) : (
-                  <Send sx={{ fontSize: 15 }} />
+                  <SendOutlined sx={{ fontSize: 15 }} />
                 )
               }
               sx={{ flexShrink: 0, py: 0.75 }}
